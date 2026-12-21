@@ -17,7 +17,7 @@ android {
     ndkVersion = ndkVer
 
     defaultConfig {
-        applicationId = "com.fpvdroid.app"
+        applicationId = "com.fpvdroid.usb2test"
         minSdk = 29
         targetSdk = 35
         // a push to main that changes the version gets a draft release from CI (.github/workflows/android.yml), which

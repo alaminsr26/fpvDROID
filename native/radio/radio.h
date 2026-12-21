@@ -79,6 +79,11 @@ public:
   // there.
   void watch(double hz, Kind kind = Kind::Analog);
   void stream_test(int rate_sel, double seconds);
+  // USB 2 test build: a stream test tuned to hz, on USB 2 too. Below 20 MS/s the chip keeps its 20 MHz channel (its
+  // samples picked out, not filtered to 5 MHz); a rate the link cannot carry without a break runs gapped, and the
+  // result says so. A record() asked for is written from it, once the stream has settled. Its number: "id" in the
+  // status' "test".
+  int stream_test_at(int rate_sel, double seconds, double hz);
   // Sweep lo..hi at 40 MS/s until the next mode call (sweep.h: a retune every 30 MHz), each step's spectrum into the
   // band picture (spectrum_json). One pass over 300 MHz is 11 or 12 retunes. Scans add their steps to it too. Each
   // sweep step's capture also says what it recognises on the air (sweep.h: StepAnalysers), such as which signals are
@@ -191,6 +196,7 @@ private:
     double fs, centre_hz, shift_hz;
     double t_sampled;  // when its last sample was taken (steady clock, s): it came in, less the adapter's shipping
     double gain_db;    // the gain the chip took it at (wifi-sdr's stamp, BankMeta::gain_db; < 0: not known)
+    bool gapped;       // its stream stops between banks (BankMeta::gapped)
     BankHoles holes;   // its quarters lost on the way, zeros in their place (wifi-sdr BankMeta::holes)
     // It is of the stream tuned to hz at `rate`: not one from before the retune, or the change of rate.
     bool tuned_to(double hz, double rate) const { return std::fabs(centre_hz + shift_hz - hz) <= 1e3 && fs == rate; }
@@ -360,6 +366,11 @@ private:
   int64_t _test_t0_ms = 0;
   std::atomic<int64_t> _test_end_ms{0};  // set by stream_test() on the caller's thread
   double _test_fs = 0;
+  double _test_hz = 0;        // stream_test_at()'s frequency (0: stream_test()), under _m
+  int _test_id = 0;           // under _m
+  int _test_running = 0;      // the DSP thread's: the test under way, by its number, and whether it is an _at one
+  bool _test_at = false;
+  bool _test_gapped = false;  // its last bank's stream was not continuous
   std::string _test_result;
   // load
   double _busy_s = 0, _load = 0;

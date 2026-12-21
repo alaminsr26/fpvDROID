@@ -202,7 +202,7 @@ void Radio::on_bank(const uint8_t *b, size_t n, const wsdr::BankMeta &m) {
       _q.pop_front();
       _dropped++;
     }
-    _q.push_back(Bank{std::move(v), m.seq, m.gen, m.fs, m.centre_hz, m.shift_hz, t_sampled, m.gain_db, {m.holes}});
+    _q.push_back(Bank{std::move(v), m.seq, m.gen, m.fs, m.centre_hz, m.shift_hz, t_sampled, m.gain_db, m.gapped, {m.holes}});
   }
   _banks++;
   _qcv.notify_one();
@@ -288,7 +288,20 @@ void Radio::stream_test(int rate_sel, double seconds) {
   _mode = Mode::Test;
   _mode_epoch++;
   _req_rate = rate_sel;
+  _test_hz = 0;
+  _test_id++;
   _test_end_ms = static_cast<int64_t>(seconds * 1000);
+}
+
+int Radio::stream_test_at(int rate_sel, double seconds, double hz) {
+  std::lock_guard<std::mutex> l(_m);
+  if (!_open) return -1;
+  _mode = Mode::Test;
+  _mode_epoch++;
+  _req_rate = rate_sel;
+  _test_hz = hz;
+  _test_end_ms = static_cast<int64_t>(seconds * 1000);
+  return ++_test_id;
 }
 
 void Radio::sweep(double lo_hz, double hi_hz) {
@@ -479,16 +492,37 @@ void Radio::begin_sweep() {
 
 void Radio::begin_test() {
   int rate;
+  double hz;
   {
     std::lock_guard<std::mutex> l(_m);
     rate = _req_rate;
+    hz = _test_hz;
+    _test_running = _test_id;
     _test_result.clear();
   }
+  _test_at = hz > 0;
   _test_banks = _test_gaps = 0;
   _test_t0_ms = 0;
   _test_fs = wsdr::Receiver::rate_of(rate);
   KP_LOGI("radio: stream test at %.1f MS/s", _test_fs / 1e6);
-  tune(5769e6, rate);
+  if (!_test_at) {
+    tune(5769e6, rate);
+    return;
+  }
+  wsdr::RxSettings s = _rx->settings();
+  s.freq = hz;
+  s.centre = 0;
+  s.rate_sel = rate;
+  s.wide = true;
+  s.narrow = false;       // below 20 MS/s: the 20 MHz channel, or the FM signal's edges are cut off
+  s.allow_gapped = true;  // a rate the link cannot carry: in pieces, rather than another rate
+  s.depth = 256;
+  const GainControl::Setting gain = _gain.for_tune(false);
+  s.agc = gain.chip;
+  s.gain_db = gain.db;
+  _rx->set(s);
+  std::lock_guard<std::mutex> l(_m);
+  _req_hz = hz;
 }
 
 void Radio::note_faults(const wsdr::RxStatus &st) {
@@ -754,6 +788,7 @@ void Radio::finish_scan() {
 
 void Radio::handle_test(Bank &b) {
   if (std::fabs(b.fs - _test_fs) > 1) return;
+  if (_test_at && !b.tuned_to(_test_hz, _test_fs)) return;
   const int64_t t = now_ms();
   const BankOrder::Step step = _test_order.next(b.seq, b.gen);
   if (_test_t0_ms == 0) {
@@ -769,8 +804,20 @@ void Radio::handle_test(Bank &b) {
   _test_banks++;
   const double el = (t - _test_t0_ms) / 1000.0;
   const double expect = el * b.fs / wsdr::Stream8822b::kBankSamples;
+  if (_test_at) {
+    _test_gapped = b.gapped;
+    // (the first of a new gain or channel may still be the old one's)
+    if (el > 0.5 && !b.holes && _rec.wanted()) {
+      unpack(b, kPathA, _iq);
+      _iqb_fresh = false;
+      record_bank(b);
+    }
+  }
   std::ostringstream o;
-  o << "{\"rate_msps\":" << b.fs / 1e6 << ",\"seconds\":" << el << ",\"banks\":" << _test_banks
+  const auto caps = _rx->caps();
+  o << "{\"id\":" << _test_running << ",\"gapped\":" << (_test_gapped ? "true" : "false")
+    << ",\"ship_us\":" << caps.ship_us << ",\"fastest_msps\":" << wsdr::Receiver::rate_of(caps.min_rate_sel) / 1e6
+    << ",\"gain_db\":" << b.gain_db << ",\"rate_msps\":" << b.fs / 1e6 << ",\"seconds\":" << el << ",\"banks\":" << _test_banks
     << ",\"expected\":" << static_cast<uint64_t>(expect) << ",\"seq_gaps\":" << _test_gaps
     << ",\"stream_runs\":" << _test_runs
     << ",\"restarts\":" << _rx->status().restarts << ",\"queue_dropped\":" << _dropped.load()

@@ -1,0 +1,40 @@
+# The USB 2 test APK, from the usb2-test branch: signed with a debug key, published as the "usb2-test" pre-release.
+name: usb2-test
+on:
+  push:
+    branches: [usb2-test]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: usb2-test
+  cancel-in-progress: true
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Submodules
+        run: |
+          git submodule update --init third_party/libusb third_party/wifi-sdr
+          git -C third_party/wifi-sdr submodule update --init external/devourer
+      - uses: cachix/install-nix-action@v31
+      - uses: DeterminateSystems/magic-nix-cache-action@v15
+        with:
+          use-flakehub: false
+      - name: Build
+        run: nix-shell --run "scripts/build-android.sh debug"
+      - run: cp android/app/build/outputs/apk/debug/app-debug.apk fpvdroid-usb2-test.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fpvdroid-usb2-test
+          path: fpvdroid-usb2-test.apk
+      - name: Pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release delete usb2-test --cleanup-tag --yes || true
+          gh release create usb2-test fpvdroid-usb2-test.apk --prerelease --target "$GITHUB_SHA" \
+            --title "USB 2 test" --notes "Test build only: measures USB 2 speed and records an analog signal. No live video. Based on Auburn/fpvDROID (GPL-2.0)."

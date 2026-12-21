@@ -177,6 +177,8 @@ object Native : Engine {
     external override fun sweep(loHz: Double, hiHz: Double)
     external override fun spectrum(loHz: Double, hiHz: Double): String
     external override fun streamTest(rateSel: Int, seconds: Double)
+    /** The USB 2 test's (Usb2TestActivity): native Radio::stream_test_at. Its number, or -1. */
+    external fun streamTestAt(rateSel: Int, seconds: Double, hz: Double): Int
     external override fun setWatchRate(rateSel: Int, fallsBack: Boolean): Boolean
     external override fun setGain(db: Double): Boolean
     external override fun setDiversity(mode: Int)
