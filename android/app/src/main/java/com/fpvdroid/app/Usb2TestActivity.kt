@@ -29,6 +29,7 @@ import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.concurrent.thread
+import kotlin.math.abs
 
 /**
  * The USB 2 test build's only screen. It leaves the adapter at USB 2 and finds out two things: whether this phone
@@ -62,7 +63,7 @@ class Usb2TestActivity : Activity() {
         val pad = (16 * resources.displayMetrics.density).toInt()
         channel = Spinner(this).apply {
             adapter = ArrayAdapter(this@Usb2TestActivity, android.R.layout.simple_spinner_dropdown_item,
-                channels.map { "${it.band}${it.number}  -  ${it.mhz} MHz" })
+                listOf("Otomatis (cari sendiri)") + channels.map { "${it.band}${it.number}  -  ${it.mhz} MHz" })
         }
         start = Button(this).apply { this.text = "MULAI TES"; setOnClickListener { begin() } }
         share = Button(this).apply { this.text = "BAGIKAN HASIL"; isEnabled = false; setOnClickListener { send() } }
@@ -72,13 +73,13 @@ class Usb2TestActivity : Activity() {
             addView(LinearLayout(this@Usb2TestActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(pad, pad, pad, pad)
-                addView(TextView(this@Usb2TestActivity).apply { this.text = "Tes USB 2 (analog)"; textSize = 22f })
+                addView(TextView(this@Usb2TestActivity).apply { this.text = "Tes USB 2 (analog) v2"; textSize = 22f })
                 addView(TextView(this@Usb2TestActivity).apply { this.text = "Channel VTX:"; setPadding(0, pad, 0, 0) })
                 addView(channel); addView(start); addView(share); addView(text)
             })
         })
-        say("1. Nyalakan VTX analog, jarak 2 sampai 5 meter dari HP.\n2. Pilih channel yang sama dengan VTX.\n" +
-            "3. Colok dongle ke HP.\n4. Tekan MULAI TES dan tunggu sekitar 1 menit.\n\n" +
+        say("1. Nyalakan VTX analog, jarak 2 sampai 5 meter dari HP.\n2. Biarkan channel di Otomatis, atau pilih channel VTX sendiri.\n" +
+            "3. Colok dongle ke HP.\n4. Tekan MULAI TES dan tunggu sekitar 1,5 menit.\n\n" +
             "Aplikasi ini belum menampilkan video.")
         val f = IntentFilter(PERMISSION)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(answer, f, Context.RECEIVER_NOT_EXPORTED)
@@ -117,7 +118,7 @@ class Usb2TestActivity : Activity() {
         start.isEnabled = false
         share.isEnabled = false
         result = null
-        val ch = channels[channel.selectedItemPosition]
+        val ch = channels.getOrNull(channel.selectedItemPosition - 1)   // null: found by the test
         thread(name = "usb2test") {
             var conn: UsbDeviceConnection? = null
             try {
@@ -134,28 +135,32 @@ class Usb2TestActivity : Activity() {
         }
     }
 
-    private fun test(conn: UsbDeviceConnection, d: UsbDevice, ch: Channel) {
+    private fun test(conn: UsbDeviceConnection, d: UsbDevice, picked: Channel?) {
         val dir = checkNotNull(getExternalFilesDir(null)) { "Penyimpanan HP tidak tersedia." }
         val log = File(dir, "usb2test.log")
         Native.init(log.absolutePath)
         say("Menyalakan dongle, tunggu sekitar 5 detik...")
         val err = Native.open(conn.fileDescriptor)
         check(err.isEmpty()) { "dongle tidak mau menyala ($err)" }
-        val hz = ch.mhz * 1e6
         val usb3 = Native.superspeed()
+        val levels = JSONObject()
+        val ch = find(picked, levels)
+        val hz = ch.mhz * 1e6
 
         Native.setGain(30.0)
-        val speed = stream("Langkah 1 dari 3: tes kecepatan USB", RATE_5, SPEED_S, hz)
+        val speed = stream("Langkah 2 dari 3: tes kecepatan USB", RATE_5, SPEED_S, hz)
         val share = if (speed.optDouble("expected") > 0) 100.0 * speed.optDouble("banks") / speed.optDouble("expected") else 0.0
         val steady = !speed.optBoolean("gapped") && speed.optInt("seq_gaps") == 0 && speed.optInt("stream_runs") == 1
 
         val made = mutableListOf<File>()
-        for ((n, gain) in GAINS.withIndex()) {
+        // beside the carrier too: 5 MHz off, the chip's DC point is off the picture, and 5 MS/s folds it back on itself
+        for ((n, shot) in SHOTS.withIndex()) {
+            val (rate, gain, off) = shot
             Native.setGain(gain)
-            made += capture("Langkah 2 dari 3: merekam sinyal (${n + 1} dari ${GAINS.size})", File(dir, "rate5-gain${gain.toInt()}"), RATE_5, 0.3, hz)
+            val name = "rate${if (rate == RATE_5) 5 else 20}-gain${gain.toInt()}-off${off.toInt()}"
+            made += capture("Langkah 3 dari 3: merekam sinyal ${ch.band}${ch.number} (${n + 1} dari ${SHOTS.size})", File(dir, name),
+                rate, if (rate == RATE_5) 0.25 else 0.1, hz + off * 1e6)
         }
-        Native.setGain(GAINS[1])
-        made += capture("Langkah 3 dari 3: merekam pembanding", File(dir, "rate20-gain${GAINS[1].toInt()}"), RATE_20, 0.1, hz)
 
         say("Menyimpan hasil...")
         val verdict = when {
@@ -165,13 +170,41 @@ class Usb2TestActivity : Activity() {
         }
         val report = JSONObject().put("phone", "${Build.MANUFACTURER} ${Build.MODEL}").put("android", Build.VERSION.RELEASE)
             .put("adapter", "%04x:%04x".format(d.vendorId, d.productId)).put("usb3", usb3).put("channel", "${ch.band}${ch.number}")
-            .put("mhz", ch.mhz).put("verdict", verdict).put("speed", speed)
+            .put("mhz", ch.mhz).put("verdict", verdict).put("speed", speed).put("levels", levels).put("auto", picked == null)
         val name = "fpvdroid-usb2-${SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())}.zip"
         val uri = save(name, report, log, made)
         runOnUiThread { result = uri }
-        say("$verdict\n\nData diterima: ${"%.1f".format(share)}%\nData hilang: ${speed.optInt("seq_gaps")} kali\n" +
+        say("$verdict\n\nVTX: ${ch.band}${ch.number} (${ch.mhz} MHz)\nData diterima: ${"%.1f".format(share)}%\nData hilang: ${speed.optInt("seq_gaps")} kali\n" +
             "Sambungan: ${if (usb3) "USB 3" else "USB 2"}\n\nSELESAI. File: Download/fpvDROID/$name\n" +
             "Tekan BAGIKAN HASIL dan kirim file itu ke Claude.")
+    }
+
+    /** The channel the VTX is on: [picked], once it is seen to be there; none picked, the strongest signal that never pauses. */
+    private fun find(picked: Channel?, levels: JSONObject): Channel {
+        Native.setGain(20.0)
+        fun look(mhz: Double, what: String): JSONObject = stream(what, RATE_20, 0.4, mhz * 1e6)
+        if (picked != null) {
+            val level = look(picked.mhz + 5.0, "Langkah 1 dari 3: mengecek sinyal di ${picked.band}${picked.number}").optDouble("level")
+            levels.put("${picked.mhz}", level)
+            check(level >= LEAST_LEVEL) { "sinyal VTX tidak terdeteksi di ${picked.band}${picked.number} (level ${"%.1f".format(level)}).\n" +
+                "Cek VTX sudah menyala, atau pilih Otomatis." }
+            return picked
+        }
+        val steps = (5365..5950 step 15).toList()
+        var best = 0.0
+        var at = 0.0
+        for ((n, mhz) in steps.withIndex()) {
+            val r = look(mhz.toDouble(), "Langkah 1 dari 3: mencari VTX, $mhz MHz (${n + 1} dari ${steps.size})")
+            val level = r.optDouble("level")
+            levels.put("$mhz", level)
+            if (level > best) { best = level; at = r.optDouble("carrier_mhz") }
+        }
+        check(best >= LEAST_LEVEL) { "VTX tidak ditemukan di semua channel (level tertinggi ${"%.1f".format(best)}).\n" +
+            "Cek VTX sudah menyala dan antenanya terpasang, lalu dekatkan ke 2 meter." }
+        // once more, near it: the chip's DC point beside the carrier, and its mean frequency from the middle of the band
+        val again = look(at + 5.0, "Langkah 1 dari 3: memastikan channel VTX")
+        levels.put("carrier_mhz", again.optDouble("carrier_mhz")).put("carrier_first_mhz", at)
+        return channels.minBy { abs(it.mhz - again.optDouble("carrier_mhz")) }
     }
 
     /** A stream test at [rate], waited for: the radio's own result of it. */
@@ -184,8 +217,8 @@ class Usb2TestActivity : Activity() {
             val s = JSONObject(Native.status())
             s.optJSONObject("test")?.takeIf { it.optInt("id") == id }?.let { last = it }
             if (last?.optBoolean("done") == true || done()) break
-            say("$what...\n${"%.0f".format(last?.optDouble("seconds") ?: 0.0)} detik. Jangan cabut dongle.")
-            Thread.sleep(300)
+            say("$what...\nTunggu, jangan cabut dongle." + if (seconds > 10) "\n${"%.0f".format(last?.optDouble("seconds") ?: 0.0)} dari ${seconds.toInt()} detik" else "")
+            Thread.sleep(if (seconds < 1) 100 else 300)
         }
         return checkNotNull(last) { "dongle menyala tapi tidak mengirim data" }
     }
@@ -230,7 +263,11 @@ class Usb2TestActivity : Activity() {
         const val RATE_20 = 2
         const val SPEED_S = 20.0
         const val CAPTURE_S = 6.0
-        val GAINS = listOf(5.0, 20.0, 35.0)
+        /** The recordings: rate, gain (dB), MHz beside the carrier. */
+        val SHOTS = listOf(Triple(RATE_5, 20.0, 0.0), Triple(RATE_5, 5.0, 5.0), Triple(RATE_5, 20.0, 5.0),
+            Triple(RATE_5, 35.0, 5.0), Triple(RATE_20, 20.0, 5.0))
+        /** Noise alone reads 3.5 at 20 dB (a T3U Plus on a Poco F5). */
+        const val LEAST_LEVEL = 8.0
         /** res/xml/device_filter.xml's. */
         val IDS = setOf(0x2357 to 0x0115, 0x2357 to 0x0116, 0x2357 to 0x012d, 0x2357 to 0x0138, 0x0bda to 0xb812)
     }

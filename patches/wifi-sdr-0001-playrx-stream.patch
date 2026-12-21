@@ -135,7 +135,7 @@ index d34e3a3..4c91d18 100644
          sw      $2, 20($6)
          lui     $2, 0x1000
 diff --git a/src/receiver.cpp b/src/receiver.cpp
-index c6653b1..827ec41 100644
+index c6653b1..f62f089 100644
 --- a/src/receiver.cpp
 +++ b/src/receiver.cpp
 @@ -4,6 +4,8 @@
@@ -235,7 +235,17 @@ index c6653b1..827ec41 100644
  double utc_now() {
    return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
  }
-@@ -180,6 +263,7 @@ const char *rx_gave_up_name(RxGaveUp g) {
+@@ -94,7 +177,8 @@ static double budget_us(int rate_sel, bool cu) {
+ }
+ // A continuous run's slowest bank, over a short gapped run's: +4.7 % measured on the Cardputer Zero (1827 us
+ // over minutes vs 1745 us in 32 banks; the LA runs meanwhile, and a longer run meets a slower bank).
+-static constexpr double kShipMargin = 1.08;
++// fpvDROID USB 2 test: 4 %, not 8: a Poco F5 ships a bank in 1505 us of its 1618, which 8 % put 7 us past it.
++static constexpr double kShipMargin = 1.04;
+ // USB 3: the slowest a 64 KiB bank shipped (StreamStats::ship_max_us), 8812BU on xHCI 67:00.4, 20 and 40 MS/s,
+ // 30-60 s runs (2026-12-09): the C2H engine's ceiling, so about the same on any good USB 3 port.
+ static constexpr double kShipUsb3Us = 180;
+@@ -180,6 +264,7 @@ const char *rx_gave_up_name(RxGaveUp g) {
    case RxGaveUp::StreamFailing: return "stream_failing";
    case RxGaveUp::RetuneFailing: return "retune_failing";
    case RxGaveUp::ReopenFailed: return "reopen_failed";
@@ -243,7 +253,7 @@ index c6653b1..827ec41 100644
    }
    return "?";
  }
-@@ -215,7 +299,7 @@ void Receiver::open(uint16_t pid, const RxSettings &initial, int bus, const std:
+@@ -215,7 +300,7 @@ void Receiver::open(uint16_t pid, const RxSettings &initial, int bus, const std:
    o.port = port;
    o.sys_fd = sys_fd; // (Session::open then skips the USB reset)
    o.bw = cu && !initial.allow_gapped ? 20 : width_of(initial, cu); // 8812CU at 40 MS/s only gapped
@@ -252,7 +262,7 @@ index c6653b1..827ec41 100644
    const Primary p = primary_for(centre, o.bw);
    o.channel = p.channel;
    o.offset = p.offset;
-@@ -329,7 +413,7 @@ void Receiver::set(const RxSettings &s) {
+@@ -329,7 +414,7 @@ void Receiver::set(const RxSettings &s) {
      const auto hw = [&](const RxSettings &x) {
        const int w = width_of(x, _caps.cu);
        // (a gain the running stream follows by itself is no hardware change)
@@ -261,7 +271,7 @@ index c6653b1..827ec41 100644
                               x.agc || live_gain(x, !_sweep.empty()) ? 0 : igi_for(x.gain_db, _caps.cu),
                               x.depth);
      };
-@@ -429,12 +513,19 @@ void Receiver::worker() {
+@@ -429,12 +514,19 @@ void Receiver::worker() {
    uint64_t seq = 0;
    int consecutive_faults = 0;
    // the last run ended a sweep step cleanly: the next step may drain for 2 ms (StreamCfg::drain_ms);
@@ -282,7 +292,7 @@ index c6653b1..827ec41 100644
    while (_active) {
      // Let a burst of setter calls settle before restarting.
      for (;;) {
-@@ -471,6 +562,7 @@ void Receiver::worker() {
+@@ -471,6 +563,7 @@ void Receiver::worker() {
          }
          step = static_cast<int>(_sweep_step % _sweep.size());
          cur.freq = _sweep[step];
@@ -290,7 +300,7 @@ index c6653b1..827ec41 100644
          pass = _sweep_pass;
          sweep_id = _sweep_id;
          dwell_s = _dwell_s;
-@@ -484,7 +576,7 @@ void Receiver::worker() {
+@@ -484,7 +577,7 @@ void Receiver::worker() {
        _st.pass = pass;
      }
      const int width = width_of(cur, _caps.cu);
@@ -299,7 +309,7 @@ index c6653b1..827ec41 100644
      const double fs = rate_of(cur.rate_sel);
      const double centre = centre_of(ch);
      try {
-@@ -526,6 +618,10 @@ void Receiver::worker() {
+@@ -526,6 +619,10 @@ void Receiver::worker() {
          continue; // stopped or changed while waiting: take the slot again from the top
      }
      StreamCfg c = stream_cfg(cur, width, _caps);
@@ -310,7 +320,7 @@ index c6653b1..827ec41 100644
      if (step >= 0 && warm) // a sweep step's restart after a clean one (8822B; StreamCfg::drain_ms)
        c.drain_ms = 2;
      else if (after_fault && cfg == fault_cfg)
-@@ -547,10 +643,18 @@ void Receiver::worker() {
+@@ -547,10 +644,18 @@ void Receiver::worker() {
      // again 0.3 and 1.8 s after its two). The first stall costs the restart it costs now. It stays on across sweep
      // steps and in-place re-opens.
      c.rxdma_pulse_us = stall_seen && !_caps.cu && _caps.superspeed ? kRxdmaPulseUs : 0;
@@ -329,7 +339,7 @@ index c6653b1..827ec41 100644
      BankMeta meta;
      meta.gen = gen;
      meta.cfg = cfg;
-@@ -588,6 +692,7 @@ void Receiver::worker() {
+@@ -588,6 +693,7 @@ void Receiver::worker() {
        if (!clean_start) {
          clean_start = true;
          consecutive_faults = 0;
@@ -337,7 +347,7 @@ index c6653b1..827ec41 100644
          std::lock_guard<std::mutex> l(_m);
          _st.error.clear();
        }
-@@ -608,16 +713,26 @@ void Receiver::worker() {
+@@ -608,16 +714,26 @@ void Receiver::worker() {
        meta.gap = gap;
        meta.gain_db = bi.igi < 0 ? -1 : gain_of(bi.igi, _caps.cu);
        meta.stale = bi.stale;
@@ -364,7 +374,7 @@ index c6653b1..827ec41 100644
        if (step >= 0) {
          if (run_banks++ == 0)
            run_t0 = clk::now();
-@@ -643,6 +758,8 @@ void Receiver::worker() {
+@@ -643,6 +759,8 @@ void Receiver::worker() {
        std::fprintf(stderr, "receiver: usbfs memory ran short, %u of %d bulk-IN transfers posted (usbcore.usbfs_memory_mb)\n",
                     ss.depth, c.depth);
      }
@@ -373,7 +383,7 @@ index c6653b1..827ec41 100644
      if (ss.stalls && !stall_seen && !_caps.cu && _caps.superspeed) {
        stall_seen = true;
        std::fprintf(stderr, "receiver: RX-DMA stall; from the next start the chip frees it itself (an RX DMA pulse "
-@@ -652,12 +769,16 @@ void Receiver::worker() {
+@@ -652,12 +770,16 @@ void Receiver::worker() {
        std::lock_guard<std::mutex> l(_m);
        _st.start_retries += ss.start_retries;
        _st.rxdma_stalls += ss.stalls;
@@ -391,7 +401,7 @@ index c6653b1..827ec41 100644
      if (step_done && !grid && gap_s > 0 && !_restart && _active) // (grid: the gap is before the slot's end)
        std::this_thread::sleep_for(std::chrono::duration<double>(gap_s));
      if (step_done || ss.error.empty() || _restart || !_active)
-@@ -671,6 +792,17 @@ void Receiver::worker() {
+@@ -671,6 +793,17 @@ void Receiver::worker() {
        next = RxState::Lost;
        gave_up = RxGaveUp::AdapterLost;
        why = "adapter lost: " + ss.error;

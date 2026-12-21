@@ -370,6 +370,8 @@ private:
   int _test_id = 0;           // under _m
   int _test_running = 0;      // the DSP thread's: the test under way, by its number, and whether it is an _at one
   bool _test_at = false;
+  double _test_quiet = 0;     // the weakest of its banks' levels (rms, the DC taken out): a VTX never pauses, Wi-Fi does
+  cf _test_turn{};            // its samples' mean turn from one to the next: the carrier's mean offset
   bool _test_gapped = false;  // its last bank's stream was not continuous
   std::string _test_result;
   // load

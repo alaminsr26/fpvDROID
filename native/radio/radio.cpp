@@ -501,6 +501,8 @@ void Radio::begin_test() {
     _test_result.clear();
   }
   _test_at = hz > 0;
+  _test_quiet = 0;
+  _test_turn = {};
   _test_banks = _test_gaps = 0;
   _test_t0_ms = 0;
   _test_fs = wsdr::Receiver::rate_of(rate);
@@ -806,17 +808,37 @@ void Radio::handle_test(Bank &b) {
   const double expect = el * b.fs / wsdr::Stream8822b::kBankSamples;
   if (_test_at) {
     _test_gapped = b.gapped;
-    // (the first of a new gain or channel may still be the old one's)
-    if (el > 0.5 && !b.holes && _rec.wanted()) {
+    // (the first of a new gain or channel may still be the old one's; past the level's 0.3 s, few banks are looked at)
+    const bool rec = el > 0.5 && !b.holes && _rec.wanted();
+    const bool look = el > 0.05 && el < 0.35 && !b.holes;
+    if (rec || look) {
       unpack(b, kPathA, _iq);
       _iqb_fresh = false;
-      record_bank(b);
+    }
+    if (rec) record_bank(b);
+    if (look) {
+      cf dc{};
+      for (const cf &x : _iq) dc += x;
+      dc /= static_cast<float>(_iq.size());
+      double p = 0;
+      cf turn{}, was{};
+      for (const cf &x : _iq) {
+        const cf y = x - dc;
+        p += std::norm(y);
+        turn += y * std::conj(was);
+        was = y;
+      }
+      const double rms = std::sqrt(p / _iq.size());
+      _test_quiet = _test_quiet > 0 ? std::min(_test_quiet, rms) : rms;
+      _test_turn += turn;
     }
   }
   std::ostringstream o;
   const auto caps = _rx->caps();
   o << "{\"id\":" << _test_running << ",\"gapped\":" << (_test_gapped ? "true" : "false")
     << ",\"ship_us\":" << caps.ship_us << ",\"fastest_msps\":" << wsdr::Receiver::rate_of(caps.min_rate_sel) / 1e6
+    << ",\"level\":" << _test_quiet
+    << ",\"carrier_mhz\":" << (b.centre_hz + std::arg(_test_turn) / (2 * M_PI) * b.fs) / 1e6
     << ",\"gain_db\":" << b.gain_db << ",\"rate_msps\":" << b.fs / 1e6 << ",\"seconds\":" << el << ",\"banks\":" << _test_banks
     << ",\"expected\":" << static_cast<uint64_t>(expect) << ",\"seq_gaps\":" << _test_gaps
     << ",\"stream_runs\":" << _test_runs
