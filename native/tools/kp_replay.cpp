@@ -181,7 +181,7 @@ int main(int argc, char **argv) {
   std::vector<std::pair<double, double>> fade, drops;  // (seconds, dB), (seconds, samples)
   size_t holes_every = 0, lose_every = 0;
   bool hole_zeros = false;
-  bool frames = false, as20 = false, undc_fixed = false, joined = false;
+  bool frames = false, as20 = false, as5 = false, undc_fixed = false, joined = false;
   std::string seq_file;
   std::optional<bool> undc_asked;  // --undc, --no-undc (neither: for one of the app's own recordings)
   double undc_us = 0;
@@ -225,6 +225,8 @@ int main(int argc, char **argv) {
     else if (k == "--undc-us") undc_us = std::atof(v());
     else if (k == "--undc-fixed") undc_fixed = true;
     else if (k == "--as20") as20 = true;
+    else if (k == "--as5") as20 = as5 = true;  // as over USB 2: every fourth of those again, unfiltered
+    else if (k == "--grey") dec.colour = false;
     else if (k == "--frames") frames = true;
     else if (k == "--woven") dec.fields = false;
     else if (k == "--comb") pic.comb = true;
@@ -341,7 +343,8 @@ int main(int argc, char **argv) {
 
   // ---- decode ----
   Adapter20 adapter20;
-  const double fs_dec = as20 ? fs / 2 : fs;
+  const double fs_dec = as5 ? fs / 8 : as20 ? fs / 2 : fs;
+  size_t skip5 = 0;
   int fw = 0, fh = 0;
   FrontEnd fe(fs_dec, offset, [&](const Frame &fr) {
     fw = fr.width;
@@ -498,6 +501,12 @@ int main(int argc, char **argv) {
     t_dc += std::chrono::duration<double>(ta - tu).count();
     size_t nn = n;
     if (as20) nn = adapter20.run(x.data(), n);
+    if (as5) {
+      size_t o = 0, i = skip5;
+      for (; i < nn; i += 4) x[o++] = x[i];
+      skip5 = i - nn;
+      nn = o;
+    }
     fe.demod(x.data(), nn, dbuf);
     const auto tb = std::chrono::steady_clock::now();
     fe.decode(dbuf, 0, told);

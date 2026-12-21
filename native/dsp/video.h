@@ -126,6 +126,7 @@ struct DecoderOpts {
   bool fields = true;          // true: every field, line-doubled (60/50 Hz, no combing); false: woven frames
   int std_force = 0;           // 0 auto, 1 NTSC, 2 PAL
   bool force_invert = false;   // only try sync at the high-frequency end
+  bool never_invert = false;   // ... or never there (the 5 MS/s front end: it has the sync tip lowest, folded.h)
   bool colour = true;          // decode colour (falls back to grey when there is no usable burst)
   // Three things the decoder does to keep its picture, each of which the bench and the tests can turn off to see
   // what the others do by themselves (kp_replay --no-levels, --no-flywheel, --no-hold):
@@ -194,6 +195,7 @@ constexpr int kStripRows = 32;
 
 class Decoder;
 class ChannelFilter;
+class Folded;
 
 // IQ (at fs_in) -> DC removal -> NCO -> [halfband /2 when fs_in >= 40e6] -> [channel filter, while the sync is
 // noisy] -> FM discriminator -> Decoder.
@@ -259,6 +261,8 @@ private:
   void set_shift(double shift_hz);
   void tune(double hz);
   Decoder *_dec;
+  bool _folded_colour = false;
+  Folded *_folded = nullptr;       // at 5 MS/s (USB 2): the front end in place of all of the above (folded.h)
   ChannelFilter *_chan = nullptr;  // the channel filter (channel_filter.h); null: none (DecoderOpts::channel_filter)
   size_t _lost_ahead = 0;  // the decode half: the start of the next block a stretch lost in the last one reached
 };

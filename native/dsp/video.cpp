@@ -2,6 +2,8 @@
 // real R4 NTSC VTX: 93-96 % of lines locked); changes are marked "fpvDROID:".
 #include "video.h"
 
+#include "folded.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -92,6 +94,7 @@ public:
 
   // There is a line grid to run on over samples lost (lost()): not while acquiring.
   bool has_grid() const { return !acquiring; }
+  bool is_pal() const { return !acquiring && std_->field_hz() < 55; }
   // The sync as the front end's channel filter steers by it (channel_filter.h).
   ChannelFilter::Sync sync() const {
     return {acquiring, sync_snr(), levels.tip, levels.blank, depth_ref, levels.sign, acq_missed, acq_mean};
@@ -128,7 +131,7 @@ public:
       filt.run(R, d, pn, mb, comb, piece_rings);
       if (o.hold && piece_rings) sync_ring.put(n, mb, pn);
       // (forced upside down, there is no other way up to acquire it)
-      if (!o.force_invert)
+      if (!o.force_invert && !o.never_invert)
         if (const std::optional<UpsideDown::Scores> s = flip.feed(mb, pn, poor(), levels.sign)) upside_down(*s);
       for (size_t k = 0; k < pn;) {
         k += acquiring ? stretch_run(mb + k, pn - k) : quiet_run(mb + k, pn - k);
@@ -553,6 +556,7 @@ private:
     LevelPair bl{};
     for (float sgn : {+1.f, -1.f}) {
       if (o.force_invert && sgn > 0) continue;
+      if (o.never_invert && sgn < 0) continue;
       const std::optional<PulseScore> ps = score_pulses(acq, acq_n, fs, sgn);
       if (!ps) continue;
       KP_LOGD("video acq: sign %+.0f tip %.2f blank %.2f, %zu pulses, score %.2f", sgn, ps->levels.tip,
@@ -887,7 +891,7 @@ private:
 // ---- front end: its two halves made, and decode()'s (demod()'s is in demod.cpp) --------------------------
 FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderOpts &o, const PictureOpts &p,
                    PictureKeeper keep)
-    : _fs_in(fs_in), _fs_out(fs_in >= 40e6 ? fs_in / 2 : fs_in), _decimate(fs_in >= 40e6), _picture(p) {
+    : _fs_in(fs_in), _fs_out(fs_in >= 40e6 ? fs_in / 2 : fs_in < 10e6 ? fs_in * Folded::kUp : fs_in), _decimate(fs_in >= 40e6), _picture(p) {
   for (int i = 0; i < kHb; i++) {
     const int k = i - kHb / 2;
     const double w = 0.5 - 0.5 * std::cos(2 * M_PI * (i + 0.5) / kHb);
@@ -899,14 +903,19 @@ FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderO
     _wr.assign(kHb + kTab, 0.f);
     _wi.assign(kHb + kTab, 0.f);
   }
-  _dec = new Decoder(_fs_out, std::move(sink), std::move(keep), o, _picture);
+  DecoderOpts od = o;
+  if (fs_in < 10e6) od.never_invert = true;
+  _dec = new Decoder(_fs_out, std::move(sink), std::move(keep), od, _picture);
   // (the filter goes by the hold's measure of the sync's noise: without the hold there is none)
-  if (o.channel_filter && o.hold) _chan = new ChannelFilter(_fs_out, fs_in, shift_hz, o.channel_filter_in);
+  _folded_colour = o.colour && o.std_force != 2;
+  if (fs_in < 10e6) _folded = new Folded(shift_hz, _folded_colour);
+  else if (o.channel_filter && o.hold) _chan = new ChannelFilter(_fs_out, fs_in, shift_hz, o.channel_filter_in);
   set_shift(shift_hz);
 }
 
 FrontEnd::~FrontEnd() {
   delete _chan;
+  delete _folded;
   delete _dec;
 }
 
@@ -923,6 +932,7 @@ DecoderStats FrontEnd::stats() const {
 void FrontEnd::decode(const std::vector<float> &d, double t_end) { decode(d, t_end, {}); }
 
 void FrontEnd::decode(const std::vector<float> &d, double t_end, std::span<const Stretch> lost_in) {
+  if (_folded) _folded->set_colour(_folded_colour && !_dec->is_pal());
   size_t at = 0;  // d decoded up to here
   const auto decode_to = [&](size_t to) {
     if (to <= at) return;
@@ -956,6 +966,7 @@ void FrontEnd::decode(const std::vector<float> &d, double t_end, std::span<const
 // 1): a sample reaches from its own half place to kHb / 2 outputs after it. The channel filter's window is the
 // kHistory outputs before each and the output itself, the discriminator's the one before.
 FrontEnd::Stretch FrontEnd::reached(size_t from, size_t to) const {
+  if (_folded) return {from * Folded::kUp, to * Folded::kUp + Folded::kReach};
   const size_t k = _decimate ? 2 : 1;
   return {from / k, (to + k - 1) / k + (_decimate ? kHb / 2 : 0) + (_chan ? ChannelFilter::kHistory : 0) + 1};
 }

@@ -9,6 +9,7 @@
 #include <cstring>
 
 #include "channel_filter.h"
+#include "folded.h"
 #include "sums.h"
 #include "vec.h"
 #include "video.h"
@@ -67,6 +68,11 @@ inline float atan2_bf(float y, float x, float k, const Atan &c) {
 }  // namespace
 
 void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
+  if (_folded) {
+    out.resize(n * Folded::kUp);
+    _folded->run(xs, n, out.data());
+    return;
+  }
   // One output a sample, or at 40 MS/s one for each even place of the halfband's windows among the n (the first of
   // those is sample _phase). Sized once, and not emptied first: a vector that comes in this long, as the radio's
   // blocks do (their buffers go round, decode_queue.h), is then not filled with zeros ahead of the discriminator's
