@@ -23,6 +23,11 @@ jobs:
       - uses: DeterminateSystems/magic-nix-cache-action@v15
         with:
           use-flakehub: false
+      # one debug key for every build, so that each installs over the last
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: usb2-test-debug-key
       - name: Build
         run: nix-shell --run "scripts/build-android.sh debug"
       - run: cp android/app/build/outputs/apk/debug/app-debug.apk fpvdroid-usb2-test.apk

@@ -41,6 +41,9 @@ class Usb2TestActivity : Activity() {
     private lateinit var channel: Spinner
     private lateinit var start: Button
     private lateinit var share: Button
+    private lateinit var startUsb: Button
+    /** The test asked for is the link's alone: no VTX needed. */
+    private var usbOnly = false
     private lateinit var text: TextView
     private val channels = Channels.bands.flatMap { Channels.of(it.first) }
     private var result: Uri? = null
@@ -52,7 +55,7 @@ class Usb2TestActivity : Activity() {
             if (i.action != PERMISSION || busy) return
             val d = adapter()
             if (d != null && usb.hasPermission(d)) run(d)
-            else say("Izin USB ditolak. Tekan MULAI TES lagi, lalu pilih OK/Izinkan.")
+            else say("Izin USB ditolak. Tekan tombol tes lagi, lalu pilih OK/Izinkan.")
         }
     }
 
@@ -65,7 +68,8 @@ class Usb2TestActivity : Activity() {
             adapter = ArrayAdapter(this@Usb2TestActivity, android.R.layout.simple_spinner_dropdown_item,
                 listOf("Otomatis (cari sendiri)") + channels.map { "${it.band}${it.number}  -  ${it.mhz} MHz" })
         }
-        start = Button(this).apply { this.text = "MULAI TES"; setOnClickListener { begin() } }
+        start = Button(this).apply { this.text = "MULAI TES (perlu VTX)"; setOnClickListener { usbOnly = false; begin() } }
+        startUsb = Button(this).apply { this.text = "TES USB SAJA (tanpa VTX)"; setOnClickListener { usbOnly = true; begin() } }
         share = Button(this).apply { this.text = "BAGIKAN HASIL"; isEnabled = false; setOnClickListener { send() } }
         text = TextView(this).apply { textSize = 16f; setTextIsSelectable(true); setPadding(0, pad, 0, 0) }
         setContentView(ScrollView(this).apply {
@@ -73,12 +77,12 @@ class Usb2TestActivity : Activity() {
             addView(LinearLayout(this@Usb2TestActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(pad, pad, pad, pad)
-                addView(TextView(this@Usb2TestActivity).apply { this.text = "Tes USB 2 (analog) v2"; textSize = 22f })
+                addView(TextView(this@Usb2TestActivity).apply { this.text = "Tes USB 2 (analog) v3"; textSize = 22f })
                 addView(TextView(this@Usb2TestActivity).apply { this.text = "Channel VTX:"; setPadding(0, pad, 0, 0) })
-                addView(channel); addView(start); addView(share); addView(text)
+                addView(channel); addView(start); addView(startUsb); addView(share); addView(text)
             })
         })
-        say("1. Nyalakan VTX analog, jarak 2 sampai 5 meter dari HP.\n2. Biarkan channel di Otomatis, atau pilih channel VTX sendiri.\n" +
+        say("BELUM ADA VTX? Colok dongle, lalu tekan TES USB SAJA. Lamanya sekitar 1 menit.\n\nSUDAH ADA VTX:\n1. Nyalakan VTX analog, jarak 2 sampai 5 meter dari HP.\n2. Biarkan channel di Otomatis, atau pilih channel VTX sendiri.\n" +
             "3. Colok dongle ke HP.\n4. Tekan MULAI TES dan tunggu sekitar 1,5 menit.\n\n" +
             "Aplikasi ini belum menampilkan video.")
         val f = IntentFilter(PERMISSION)
@@ -116,26 +120,28 @@ class Usb2TestActivity : Activity() {
         if (busy) return
         busy = true
         start.isEnabled = false
+        startUsb.isEnabled = false
         share.isEnabled = false
         result = null
+        val alone = usbOnly
         val ch = channels.getOrNull(channel.selectedItemPosition - 1)   // null: found by the test
         thread(name = "usb2test") {
             var conn: UsbDeviceConnection? = null
             try {
                 conn = checkNotNull(usb.openDevice(d)) { "Dongle sedang dipakai aplikasi lain. Tutup fpvDROID dulu." }
-                test(conn, d, ch)
+                test(conn, d, ch, alone)
             } catch (e: Throwable) {
                 say("GAGAL: ${e.message ?: e}\n\nCabut dongle, colok lagi, lalu ulangi. Kalau tetap gagal, kirim screenshot ini.")
             } finally {
                 runCatching { Native.close() }
                 conn?.close()
                 busy = false
-                runOnUiThread { start.isEnabled = true; share.isEnabled = result != null }
+                runOnUiThread { start.isEnabled = true; startUsb.isEnabled = true; share.isEnabled = result != null }
             }
         }
     }
 
-    private fun test(conn: UsbDeviceConnection, d: UsbDevice, picked: Channel?) {
+    private fun test(conn: UsbDeviceConnection, d: UsbDevice, picked: Channel?, alone: Boolean) {
         val dir = checkNotNull(getExternalFilesDir(null)) { "Penyimpanan HP tidak tersedia." }
         val log = File(dir, "usb2test.log")
         Native.init(log.absolutePath)
@@ -144,17 +150,18 @@ class Usb2TestActivity : Activity() {
         check(err.isEmpty()) { "dongle tidak mau menyala ($err)" }
         val usb3 = Native.superspeed()
         val levels = JSONObject()
-        val ch = find(picked, levels)
+        // (alone: any channel does, the samples come as fast with nothing on the air)
+        val ch = if (alone) Channels.of('R')[3] else find(picked, levels)
         val hz = ch.mhz * 1e6
 
         Native.setGain(30.0)
-        val speed = stream("Langkah 2 dari 3: tes kecepatan USB", RATE_5, SPEED_S, hz)
+        val speed = stream(if (alone) "Tes kecepatan USB" else "Langkah 2 dari 3: tes kecepatan USB", RATE_5, if (alone) ALONE_S else SPEED_S, hz)
         val share = if (speed.optDouble("expected") > 0) 100.0 * speed.optDouble("banks") / speed.optDouble("expected") else 0.0
         val steady = !speed.optBoolean("gapped") && speed.optInt("seq_gaps") == 0 && speed.optInt("stream_runs") == 1
 
         val made = mutableListOf<File>()
         // beside the carrier too: 5 MHz off, the chip's DC point is off the picture, and 5 MS/s folds it back on itself
-        for ((n, shot) in SHOTS.withIndex()) {
+        for ((n, shot) in (if (alone) emptyList() else SHOTS).withIndex()) {
             val (rate, gain, off) = shot
             Native.setGain(gain)
             val name = "rate${if (rate == RATE_5) 5 else 20}-gain${gain.toInt()}-off${off.toInt()}"
@@ -170,13 +177,14 @@ class Usb2TestActivity : Activity() {
         }
         val report = JSONObject().put("phone", "${Build.MANUFACTURER} ${Build.MODEL}").put("android", Build.VERSION.RELEASE)
             .put("adapter", "%04x:%04x".format(d.vendorId, d.productId)).put("usb3", usb3).put("channel", "${ch.band}${ch.number}")
-            .put("mhz", ch.mhz).put("verdict", verdict).put("speed", speed).put("levels", levels).put("auto", picked == null)
+            .put("mhz", ch.mhz).put("verdict", verdict).put("speed", speed).put("levels", levels).put("auto", picked == null).put("usb_only", alone)
         val name = "fpvdroid-usb2-${SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())}.zip"
         val uri = save(name, report, log, made)
         runOnUiThread { result = uri }
-        say("$verdict\n\nVTX: ${ch.band}${ch.number} (${ch.mhz} MHz)\nData diterima: ${"%.1f".format(share)}%\nData hilang: ${speed.optInt("seq_gaps")} kali\n" +
+        say("$verdict\n\n${if (alone) "Tes USB saja, 60 detik" else "VTX: ${ch.band}${ch.number} (${ch.mhz} MHz)"}\nData diterima: ${"%.1f".format(share)}%\nData hilang: ${speed.optInt("seq_gaps")} kali\n" +
+            "Restart: ${speed.optInt("stream_runs") - 1} kali\nWaktu kirim: ${"%.0f".format(speed.optDouble("ship_us"))} dari 1618 us\n" +
             "Sambungan: ${if (usb3) "USB 3" else "USB 2"}\n\nSELESAI. File: Download/fpvDROID/$name\n" +
-            "Tekan BAGIKAN HASIL dan kirim file itu ke Claude.")
+            "Kirim screenshot ini, atau tekan BAGIKAN HASIL.")
     }
 
     /** The channel the VTX is on: [picked], once it is seen to be there; none picked, the strongest signal that never pauses. */
@@ -262,6 +270,7 @@ class Usb2TestActivity : Activity() {
         const val RATE_5 = 4    // 80 MS/s >> 4
         const val RATE_20 = 2
         const val SPEED_S = 20.0
+        const val ALONE_S = 60.0
         const val CAPTURE_S = 6.0
         /** The recordings: rate, gain (dB), MHz beside the carrier. */
         val SHOTS = listOf(Triple(RATE_5, 20.0, 0.0), Triple(RATE_5, 5.0, 5.0), Triple(RATE_5, 20.0, 5.0),
