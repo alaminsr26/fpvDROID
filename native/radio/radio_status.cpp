@@ -46,6 +46,7 @@ std::string Radio::status_json() {
   // demodulated video before the analog decoder, and an HDZero watch's blocks, symbol batches and frames
   const uint64_t decode_dropped = _decq.dropped() + _hdz_lost + (_hdz ? _hdz->lost() : 0);
   o << "{\"open\":" << (_open ? "true" : "false") << ",\"usb3\":" << (_superspeed ? "true" : "false")
+    << ",\"usb_slow\":" << (_usb_slow ? "true" : "false")
     << ",\"chip\":" << jstr(_chip) << ",\"rx_state\":" << jstr(wsdr::rx_state_name(rs.state))
     << ",\"rx_error\":" << jstr(rs.error) << ",\"last_fault\":" << jstr(rs.last_fault)
     << ",\"mode\":\"" << modes[static_cast<int>(_mode)] << "\",\"freq_hz\":" << num(_req_hz)

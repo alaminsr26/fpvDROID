@@ -216,7 +216,8 @@ void Receiver::worker() {
       for (int k = 0; k < dec; k++) {
         const size_t p = pos;
         pos = (pos + 2) % g_sim->rec.size();
-        if (visible) {
+        // (under 20 MS/s on a 20 MHz channel the chip picks its samples: no filter but the channel's)
+        if (visible && (dec <= 2 || s.narrow || k < 2)) {
           const std::complex<float> x(g_sim->rec[p] / 16.f, g_sim->rec[p + 1] / 16.f);
           const auto y = x * osc;
           re += y.real();
@@ -224,7 +225,8 @@ void Receiver::worker() {
         }
         osc *= rot;
       }
-      return std::complex<float>(re / dec, im / dec);
+      const float n = static_cast<float>(dec <= 2 || s.narrow ? dec : 2);
+      return std::complex<float>(re / n, im / n);
     };
     for (size_t i = 0; i < N; i++) clean[i] = next(g_sim->pos, lo);
     ph = std::arg(lo);
@@ -274,7 +276,11 @@ void Receiver::worker() {
       _st.banks++;
       _st.holed += m.holes != 0;
     }
-    t_next += std::chrono::nanoseconds(static_cast<int64_t>(N / m.fs * 1e9));
+    // (a rate the link does not carry: gapped, a bank each time one is shipped, 1.5 ms over USB 2)
+    m.gapped = s.rate_sel < _caps.min_rate_sel;
+    const double skipped = m.gapped ? 1.5e-3 : 0;
+    g_sim->pos = (g_sim->pos + 2 * static_cast<size_t>(skipped * 40e6)) % g_sim->rec.size();
+    t_next += std::chrono::nanoseconds(static_cast<int64_t>((N / m.fs + skipped) * 1e9));
     std::this_thread::sleep_until(t_next);
   }
 }

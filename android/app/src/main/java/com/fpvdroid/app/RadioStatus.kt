@@ -112,6 +112,8 @@ class RadioStatus private constructor(s: JSONObject) {
     // the adapter and its stream
     val open = s.optBoolean("open", true)
     val usb3 = s.optBoolean("usb3")
+    /** The link was measured too slow for 5 MS/s when the adapter was opened: there will be no picture. */
+    val usbSlow = s.optBoolean("usb_slow")
     /** The receiver has ended: nothing more will come until the adapter is opened again. */
     val dead = s.optBoolean("dead")
     /** ... because the chip's USB data path wedged. */

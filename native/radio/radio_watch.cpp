@@ -152,7 +152,7 @@ void Radio::handle_watch(Bank &b) {
   // combiner, has the paths laid out whole first: the live SNR's spectrum while one is being taken, a recording,
   // the repair, the noise for a bank's holes. The rest of the time the combiner takes both paths from the bank's
   // words itself.
-  const bool repair = _repair.wanted(b.shift_hz);
+  const bool repair = b.fs >= 20e6 && _repair.wanted(b.shift_hz);
   if (both_paths() && !repair && !snr_due(t) && !_rec.wanted() && !b.holes)
     watch_from_words(b, t);
   else
@@ -233,7 +233,7 @@ void Radio::watch_from_words(const Bank &b, int64_t t_ms) {
 // The Diversity setting, taken once for the whole bank: path B's gain watch, its repair and the combiner all go
 // by the same. A change starts the combiner afresh.
 void Radio::take_diversity(double fs) {
-  const Diversity d = _diversity.load();
+  const Diversity d = fs < 20e6 ? Diversity::Off : _diversity.load();  // (at 5 MS/s the two are not in step)
   if (d == _bank_diversity) return;
   _bank_diversity = d;
   _combiner.reset(fs, d == Diversity::Best);

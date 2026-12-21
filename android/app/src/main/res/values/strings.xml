@@ -354,6 +354,8 @@
     <string name="status_waiting_action">Try now</string>
     <string name="status_failed">Adapter problem</string>
     <string name="status_try_again">Try again</string>
+    <string name="usb2_no_hdzero">HDZero butuh USB 3, HP ini USB 2. Pilih Analog.</string>
+    <string name="usb2_slow">USB terlalu lambat saat ini, video tidak bisa jalan. Cabut dongle, tutup aplikasi lain, lalu colok lagi.</string>
     <string name="status_usb2">USB 2 link</string>
     <string name="status_usb2_detail">Video needs USB 3. Use a USB 3 OTG adapter or cable, with no hub.</string>
     <!-- on a USB 2 link that the adapter was already asked to leave -->

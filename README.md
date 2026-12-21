@@ -3,6 +3,8 @@
 
 # fpvDROID
 
+> **USB 2 fork (experimental):** this branch shows analog video over a USB 2 port, at 5 MS/s (native/dsp/folded.h). No HDZero, less detail and range than over USB 3.
+
 fpvDROID turns an Android phone into an FPV VRX. Plug a cheap USB Wi-Fi adapter with the RTL8812BU chip into the phone, and watch 5.8Ghz analog or HDZero video feeds.
 
 Glass to glass latency, measured with a 240fps camera:

@@ -716,6 +716,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
                 getString(R.string.status_usb_test_detail, it.rateMsps, it.seconds, it.banks, it.expected, it.seqGaps, it.restarts)
             } ?: getString(R.string.status_starting))
             Mode.WATCH -> when {
+                !st.usb3 && st.hdzero -> base.copy(tone = Tone.WARN, headline = where, detail = getString(R.string.usb2_no_hdzero))
+                st.usbSlow -> base.copy(tone = Tone.WARN, headline = where, detail = getString(R.string.usb2_slow))
                 // the VTX says it is in a mode the decoder does not take: no picture will come, whatever else is so
                 undecoded != null -> base.copy(tone = Tone.WARN, headline = where, detail = undecoded,
                     stats = "$undecoded\n$stats")

@@ -249,7 +249,9 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
             if (gen == generation && opening)
                 set(state, ctx.getString(R.string.link_too_long) + " " + ctx.getString(R.string.link_replug))
         }, SLOW_OPEN_MS)
-        val trySwitch = switchRequests < MAX_SWITCH_REQUESTS
+        // This build is for phones whose port is USB 2: the adapter is left at the link it came up with. (Asked for
+        // USB 3 there it drops off the bus and comes back as it was, for a second permission and nothing else.)
+        val trySwitch = false
         worker.execute {
             val sw = if (trySwitch) engine.usb3Switch(fd) else "skipped"
             if (sw.startsWith("requested")) {
@@ -280,12 +282,10 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
             }
             holder = me   // from here on the native radio is ours to close
             val err = engine.open(fd)
-            val fast = err.isEmpty() && engine.superspeed()
             ui.post {
                 if (gen != generation) return@post   // unplugged meanwhile: the close queued behind us tidies up
                 when {
                     err.isNotEmpty() -> failLater(ctx.getString(R.string.link_no_start), err)
-                    !fast -> set(State.USB2)
                     else -> {
                         // failures is not forgotten yet: a radio that opens and then never streams is still failing
                         lastBanks = -1

@@ -288,7 +288,7 @@ private:
   Pilots _pilots;  // what the scan under way, or the last one, found (begin_scan empties it)
   BandPicture _band;  // what scans and sweeps have seen, and what sweeps have recognised in it (sweep.h)
   Sweep _sweep;       // the span and the passes of the sweep asked for last
-  bool _superspeed = false, _open = false;
+  bool _usb_slow = false, _superspeed = false, _open = false;
   std::string _chip;
 
   // bank queue
@@ -366,6 +366,19 @@ private:
   int64_t _test_t0_ms = 0;
   std::atomic<int64_t> _test_end_ms{0};  // set by stream_test() on the caller's thread
   double _test_fs = 0;
+  // USB 2: a watch at 5 MS/s through the decoder's folded front end (dsp/folded.h), all of an analog VTX's 20 MHz picked
+  // at that rate. It is as much as the link carries. A scan and a sweep take their steps at 40 MS/s as ever, a bank at
+  // a time with gaps between (wifi-sdr's gapped mode): good for spectra; the humps a scan finds are looked at one by
+  // one at 5 MS/s when its steps are done (usb2_try). No HDZero (17 to 27 MHz wide), antenna A alone.
+  static constexpr int kUsb2Rate = 4;
+  static constexpr double kUsb2TryS = 0.18;  // of each hump: what the decoder needs to acquire
+  bool start_usb2_tries();
+  void handle_scan_usb2(const Bank &b);
+  std::vector<Hump> _usb2_humps;  // the scan's, offset_hz the frequency itself
+  size_t _usb2_at = 0, _usb2_have = 0;
+  bool _usb2_trying = false;
+  uint32_t _usb2_gen = 0;
+  std::unique_ptr<FrontEnd> _usb2_fe;
   double _test_hz = 0;        // stream_test_at()'s frequency (0: stream_test()), under _m
   int _test_id = 0;           // under _m
   int _test_running = 0;      // the DSP thread's: the test under way, by its number, and whether it is an _at one
